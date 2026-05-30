@@ -412,6 +412,145 @@ def get_secondary_trait(stats: dict) -> tuple[str, str] | None:
     return None
 
 
+def build_roast(stats: dict, days: int) -> list[str]:
+    lines = []
+    total   = stats["total_sessions"]
+    tp      = stats["tool_pct"]
+    bash    = tp.get("Bash", 0)
+    grep    = tp.get("Grep", 0)
+    read    = tp.get("Read", 0)
+    edit    = tp.get("Edit", 0)
+    write   = tp.get("Write", 0)
+    agent   = tp.get("Agent", 0)
+    night   = stats["night_pct"]
+    peak_h  = stats["peak_hour"]
+    avg_len = stats["avg_prompt_len"]
+    just    = stats["just_count"]
+    polite  = stats["polite_count"]
+    untitled = stats["untitled_count"]
+    out_tok = stats["total_output_tokens"]
+    proj_ct = stats["project_count"]
+    longest = stats["longest_mins"]
+    top_word = stats["top_word"]
+
+    # Roast 1 — sessions volume
+    if total > 10000:
+        lines.append(f"You opened {total:,} Claude sessions in {days} days. At some point that stops being productivity and starts being a coping mechanism.")
+    elif total > 1000:
+        lines.append(f"{total:,} sessions in {days} days. Claude is basically your main relationship at this point.")
+    elif total > 100:
+        lines.append(f"{total} sessions in {days} days. Healthy. Worrying about you less now.")
+    else:
+        lines.append(f"Only {total} sessions in {days} days. Either you have a very healthy work-life balance or Claude kept crashing.")
+
+    # Roast 2 — Bash hammer
+    if bash > 60:
+        lines.append(f"Bash is {bash}% of your tool calls. You are not using Claude to help you think. You are using Claude to hold your terminal history.")
+    elif bash > 45:
+        lines.append(f"You run Bash {bash}% of the time. The docs exist. They are right there.")
+
+    # Roast 3 — Agent
+    if agent > 15:
+        lines.append(f"You spawn subagents {agent}% of the time. That's not workflow optimization, that's just hiring Claude to manage Claude.")
+    elif agent > 5:
+        lines.append(f"You've discovered subagents. Give it two weeks.")
+
+    # Roast 4 — read-heavy but doesn't act
+    if grep + read > 50 and edit + write < 15:
+        lines.append(f"You spend {grep + read}% of your time reading the codebase and {edit + write}% changing it. At some point reading becomes procrastinating.")
+
+    # Roast 5 — night owl
+    if night > 40:
+        lines.append(f"{night}% of your sessions started after 10pm. You have found a way to be consistently online during the hours when judgment is lowest. This is fine.")
+    elif night > 25:
+        lines.append(f"{night}% night sessions. Peak hour was {fmt_hour(peak_h)}. You're not a night owl, you're just avoiding something.")
+
+    # Roast 6 — prompt length extremes
+    if avg_len > 800:
+        lines.append(f"Your average prompt is {avg_len} characters. You write more context for Claude than you do for your teammates. This is probably correct.")
+    elif avg_len < 60:
+        lines.append(f"Average prompt length: {avg_len} characters. \"fix it\" is a complete sentence to you. Claude is doing a lot of inference work on your behalf.")
+
+    # Roast 7 — just count
+    if just > 50:
+        lines.append(f"You said \"just\" {just} times. Just fix it. Just add auth. Just make it work. The word \"just\" implies simplicity. Nothing you're asking Claude to do is simple.")
+    elif just > 20:
+        lines.append(f"You said \"just\" {just} times. It's a tell. You say it when you know the task is bigger than you're admitting.")
+
+    # Roast 8 — polite
+    if polite > 30:
+        lines.append(f"You said please or thank you {polite} times. Claude is not going to remember this. But it says something about you.")
+    elif polite == 0 and total > 50:
+        lines.append("You've never once said please or thank you to Claude. Not once. That's a choice.")
+
+    # Roast 9 — untitled sessions
+    if untitled > total * 0.7:
+        pct = round(100 * untitled / total)
+        lines.append(f"{pct}% of your sessions have no title. You are living in a sea of \"New Session\" and \"New Session (2)\" and you have made peace with this.")
+    elif untitled > 20:
+        lines.append(f"{untitled} sessions with no title. Future you is going to hate current you for this.")
+
+    # Roast 10 — tokens
+    books = round(out_tok / 5 / 90_000, 1)
+    if books > 100:
+        lines.append(f"Claude has generated {fmt_tokens(out_tok)} output tokens for you. That's {books}x the word count of Lord of the Rings. You've read all of it and remembered approximately none of it.")
+    elif books > 10:
+        lines.append(f"{fmt_tokens(out_tok)} output tokens. You've received more words from Claude than exist in most novels. Some of them were probably useful.")
+
+    # Roast 11 — project count
+    if proj_ct > 500:
+        lines.append(f"You have {proj_ct} active projects. That's not a portfolio. That's avoidance with version control.")
+    elif proj_ct > 50:
+        lines.append(f"{proj_ct} different projects in {days} days. You start things.")
+
+    # Roast 12 — longest session
+    if longest >= 480:
+        lines.append(f"Your longest session hit the 8-hour cap on our tracker. We stopped counting. You didn't stop working.")
+    elif longest > 120:
+        lines.append(f"Your longest session was {fmt_duration(longest)}. You got into it.")
+
+    # Roast 13 — top word
+    if top_word[0] and top_word[1] > 20:
+        lines.append(f"Your most common word in prompts was \"{top_word[0]}\" at {top_word[1]} times. This is either your main domain or your main problem.")
+
+    # Closer
+    lines.append(f"None of this is criticism. {total:,} sessions in {days} days means you're actually using the tool. That puts you ahead of most people who installed it and forgot about it.")
+
+    return lines
+
+
+def print_roast(stats: dict, days: int, no_color: bool = False):
+    if no_color:
+        color_disabled()
+
+    lines = build_roast(stats, days)
+    W = 46
+    archetype_name, arch_color, _ = get_archetype(stats)
+
+    print()
+    print(f"  {BOLD}{YELLOW}{'━' * W}{RESET}")
+    print(f"  {BOLD}{YELLOW}  THE ROAST{RESET}")
+    print(f"  {DIM}  {days}-day Claude Code session review{RESET}")
+    print(f"  {BOLD}{YELLOW}{'━' * W}{RESET}")
+    print()
+    print(f"  {DIM}Archetype: {arch_color}{BOLD}{archetype_name}{RESET}")
+    print()
+
+    for i, line in enumerate(lines):
+        # Wrap each roast item
+        wrapped = textwrap.wrap(line, W)
+        for wl in wrapped:
+            print(f"  {wl}")
+        print()
+
+    print(f"  {BOLD}{YELLOW}{'━' * W}{RESET}")
+    print()
+    print(f"  {DIM}Try it: github.com/turleydesigns/claude-wrapped{RESET}")
+    print(f"  {DIM}python3 wrapped.py --roast{RESET}")
+    print(f"  {DIM}What does yours say?{RESET}")
+    print()
+
+
 def print_archetype(stats: dict, days: int, no_color: bool = False):
     if no_color:
         color_disabled()
@@ -605,7 +744,8 @@ def main():
     )
     parser.add_argument("--days",      type=int, default=30, help="days to look back (default: 30)")
     parser.add_argument("--no-color",  action="store_true",  help="disable ANSI colors")
-    parser.add_argument("--archetype", action="store_true",  help="show your coder archetype card")
+    parser.add_argument("--archetype", action="store_true",  help="your coder archetype card")
+    parser.add_argument("--roast",     action="store_true",  help="personalized roast from your session data")
     args = parser.parse_args()
 
     sessions = load_sessions(args.days)
@@ -619,6 +759,8 @@ def main():
 
     if args.archetype:
         print_archetype(stats, args.days, no_color=args.no_color)
+    elif args.roast:
+        print_roast(stats, args.days, no_color=args.no_color)
     else:
         print_wrapped(stats, args.days, no_color=args.no_color)
 
