@@ -412,6 +412,134 @@ def get_secondary_trait(stats: dict) -> tuple[str, str] | None:
     return None
 
 
+def get_prompt_dna(stats: dict) -> dict:
+    avg_len   = stats["avg_prompt_len"]
+    just      = stats["just_count"]
+    polite    = stats["polite_count"]
+    total     = stats["total_sessions"]
+    tp        = stats["tool_pct"]
+    bash      = tp.get("Bash", 0)
+    night     = stats["night_pct"]
+    top_word  = stats["top_word"]
+
+    # Formality: polite → formal, terse → informal
+    if polite > total * 0.3:
+        formality = ("formal", "You treat Claude like a colleague. Please and thank you included.")
+    elif avg_len < 80:
+        formality = ("blunt", "No preamble. No ceremony. You get to the point faster than most people think.")
+    else:
+        formality = ("direct", "Professional but not stiff. You explain what you need without small talk.")
+
+    # Verbosity
+    if avg_len > 700:
+        verbosity = ("verbose", f"Avg {avg_len} chars per prompt. You front-load context, enumerate constraints, explain edge cases. Claude rarely has to ask a follow-up.")
+    elif avg_len > 300:
+        verbosity = ("moderate", f"Avg {avg_len} chars. Enough context to be useful, not so much that you're writing a spec instead of a prompt.")
+    elif avg_len > 100:
+        verbosity = ("terse", f"Avg {avg_len} chars. Short and functional. You've learned what Claude needs to get there.")
+    else:
+        verbosity = ("minimal", f"Avg {avg_len} chars. You prompt in fragments. \"Fix it.\" \"Add tests.\" Claude fills in the rest.")
+
+    # Command style
+    if bash > 55:
+        style = ("executor", "Your prompts are task orders. You want Claude to run something, not think about running something.")
+    elif just > 40:
+        style = ("minimizer", f"You say \"just\" a lot ({just}x). You minimize the ask in the prompt. It's a habit.")
+    elif avg_len > 600:
+        style = ("specifier", "You write prompts like requirements. Comprehensive. Claude gets it right because you leave nothing out.")
+    else:
+        style = ("collaborator", "You prompt back and forth. Claude is a thinking partner, not an executor.")
+
+    # Time pattern
+    if night > 35:
+        timing = ("nocturnal", "Most of your prompts land after 10pm. Your creative output happens in the dark.")
+    elif stats["peak_hour"] < 9:
+        timing = ("early riser", "You're at it before most people open Slack.")
+    elif stats["peak_hour"] > 17:
+        timing = ("after-hours", "Your peak is late afternoon into evening. You warm up slowly.")
+    else:
+        timing = ("office hours", f"Peak hour: {fmt_hour(stats['peak_hour'])}. You work when the world expects you to.")
+
+    # One-liner summary
+    summaries = {
+        ("formal", "verbose",   "specifier"):    "You prompt like a senior engineer writing an RFC. Thorough, polite, leaves nothing to interpretation.",
+        ("formal", "verbose",   "collaborator"):  "You prompt like a thoughtful manager delegating to a smart report. Context-first, measured tone.",
+        ("blunt",  "minimal",   "executor"):      "You prompt like a tired sysadmin at 2am. Fast, functional, zero ceremony. It works.",
+        ("blunt",  "terse",     "executor"):      "Short commands, high trust. You've calibrated Claude to your shorthand.",
+        ("direct", "moderate",  "collaborator"):  "Clear and efficient. You prompt like someone who respects both their time and Claude's ability.",
+        ("direct", "verbose",   "specifier"):     "You prompt like a product manager who's also a developer. Structured, specific, outcome-focused.",
+        ("direct", "terse",     "executor"):      "Functional and fast. You know what you want and you say it.",
+        ("direct", "moderate",  "executor"):      "You prompt like a developer who's done this before. Not terse, not long-winded. Just clear.",
+        ("direct", "verbose",   "executor"):      "You write long prompts that end in short commands. The context is the care; the task is the punch.",
+        ("direct", "terse",     "collaborator"):  "Efficient back-and-forth. Short prompts, quick corrections, good signal.",
+        ("blunt",  "verbose",   "executor"):      "Dense task orders. You write a lot but you're still clearly telling Claude what to do, not asking.",
+        ("blunt",  "moderate",  "executor"):      "You front-load just enough context to get the output right, then ship it. Clean loop.",
+        ("formal", "terse",     "specifier"):     "Polite but demanding. You know exactly what you want and you ask for it nicely.",
+        ("formal", "moderate",  "collaborator"):  "You work with Claude like a trusted colleague. Respectful, collaborative, clear.",
+    }
+
+    key = (formality[0], verbosity[0], style[0])
+    summary = summaries.get(key, f"You prompt {formality[0]}, {verbosity[0]}, and {style[0]}. That combination is distinctly yours.")
+
+    return {
+        "formality": formality,
+        "verbosity": verbosity,
+        "style": style,
+        "timing": timing,
+        "summary": summary,
+        "top_word": top_word,
+    }
+
+
+def print_dna(stats: dict, days: int, no_color: bool = False):
+    if no_color:
+        color_disabled()
+
+    dna = get_prompt_dna(stats)
+    archetype_name, arch_color, _ = get_archetype(stats)
+    W = 46
+
+    print()
+    print(f"  {BOLD}{MAGENTA}{'━' * W}{RESET}")
+    print(f"  {BOLD}{MAGENTA}  YOUR PROMPT STYLE DNA{RESET}")
+    print(f"  {DIM}  how you actually talk to Claude{RESET}")
+    print(f"  {BOLD}{MAGENTA}{'━' * W}{RESET}")
+    print()
+
+    traits = [
+        ("Formality",  dna["formality"][0].upper(),  dna["formality"][1],  CYAN),
+        ("Verbosity",  dna["verbosity"][0].upper(),  dna["verbosity"][1],  GREEN),
+        ("Style",      dna["style"][0].upper(),      dna["style"][1],      YELLOW),
+        ("Timing",     dna["timing"][0].upper(),      dna["timing"][1],     BLUE),
+    ]
+
+    for label, value, desc, color in traits:
+        print(f"  {BOLD}{color}{label}: {value}{RESET}")
+        for line in textwrap.wrap(desc, W - 2):
+            print(f"  {DIM}{line}{RESET}")
+        print()
+
+    print(f"  {DIM}{'─' * W}{RESET}")
+    print()
+    print(f"  {BOLD}The one-liner:{RESET}")
+    for line in textwrap.wrap(dna["summary"], W):
+        print(f"  {line}")
+    print()
+
+    if dna["top_word"][0]:
+        print(f"  {DIM}Most used word: \"{dna['top_word'][0]}\" ({dna['top_word'][1]}x){RESET}")
+        print()
+
+    print(f"  {DIM}Archetype: {arch_color}{BOLD}{archetype_name}{RESET}")
+    print()
+    print(f"  {BOLD}{MAGENTA}{'━' * W}{RESET}")
+    print()
+    print(f"  {DIM}Try it: github.com/turleydesigns/claude-wrapped{RESET}")
+    print(f"  {DIM}python3 wrapped.py --dna{RESET}")
+    print(f"  {DIM}What's your prompt style?{RESET}")
+    print()
+
+
 def build_roast(stats: dict, days: int) -> list[str]:
     lines = []
     total   = stats["total_sessions"]
@@ -746,6 +874,7 @@ def main():
     parser.add_argument("--no-color",  action="store_true",  help="disable ANSI colors")
     parser.add_argument("--archetype", action="store_true",  help="your coder archetype card")
     parser.add_argument("--roast",     action="store_true",  help="personalized roast from your session data")
+    parser.add_argument("--dna",       action="store_true",  help="your prompt style DNA")
     args = parser.parse_args()
 
     sessions = load_sessions(args.days)
@@ -761,6 +890,8 @@ def main():
         print_archetype(stats, args.days, no_color=args.no_color)
     elif args.roast:
         print_roast(stats, args.days, no_color=args.no_color)
+    elif args.dna:
+        print_dna(stats, args.days, no_color=args.no_color)
     else:
         print_wrapped(stats, args.days, no_color=args.no_color)
 
