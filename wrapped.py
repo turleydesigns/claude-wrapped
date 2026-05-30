@@ -540,6 +540,187 @@ def print_dna(stats: dict, days: int, no_color: bool = False):
     print()
 
 
+def generate_claude_md_block(stats: dict) -> list[tuple[str, str]]:
+    """Returns list of (rule, reason) tuples based on actual session patterns."""
+    tp       = stats["tool_pct"]
+    bash     = tp.get("Bash", 0)
+    read     = tp.get("Read", 0) + tp.get("Glob", 0) + tp.get("Grep", 0)
+    edit     = tp.get("Edit", 0) + tp.get("Write", 0)
+    agent    = tp.get("Agent", 0)
+    night    = stats["night_pct"]
+    peak_h   = stats["peak_hour"]
+    avg_len  = stats["avg_prompt_len"]
+    just     = stats["just_count"]
+    polite   = stats["polite_count"]
+    total    = stats["total_sessions"]
+    untitled = stats["untitled_count"]
+
+    rules = []
+
+    # Bash-first preference
+    if bash > 55:
+        rules.append((
+            f"When I ask you to run or check something, use Bash first. Don't suggest reading docs or alternative approaches unless I ask.",
+            f"You use Bash {bash}% of the time — this matches your actual workflow."
+        ))
+
+    # Don't ask clarifying questions upfront
+    if avg_len > 500:
+        rules.append((
+            "I provide full context in my prompts. Start working with what I give you. Don't ask clarifying questions before attempting the task.",
+            f"Your avg prompt is {avg_len} chars — you front-load context well."
+        ))
+
+    # Just = not simple
+    if just > 25:
+        rules.append((
+            "When I use the word 'just' in a prompt, ignore it as a signal of simplicity. The task is rarely as simple as that word implies.",
+            f"You said 'just' {just} times. It's a consistent pattern."
+        ))
+
+    # Minimal diffs
+    if edit > 40:
+        rules.append((
+            "Prefer targeted edits over full rewrites. Keep diffs minimal unless I explicitly ask for a rewrite.",
+            f"Edit + Write is {edit}% of your tool calls — you work surgically."
+        ))
+
+    # Read before touching
+    if read > 45:
+        rules.append((
+            "Before making changes to unfamiliar code, read the relevant files first. Don't assume structure from filenames.",
+            f"You use Read/Grep/Glob {read}% of the time — you investigate before acting."
+        ))
+
+    # Late night: no preamble
+    if night > 30:
+        rules.append((
+            "Keep responses direct and skip lengthy preambles. I often work late and don't need warmup text before the answer.",
+            f"{night}% of your sessions are after 10pm."
+        ))
+
+    # Early morning: same
+    if peak_h <= 7:
+        rules.append((
+            f"My peak hour is {fmt_hour(peak_h)}. Get straight to the work. Skip introductory context I already know.",
+            "Early sessions suggest you prefer efficiency over explanation."
+        ))
+
+    # Subagents
+    if agent > 8:
+        rules.append((
+            "When a task can be parallelized, suggest spawning subagents rather than doing things sequentially.",
+            f"You use Agent calls {agent}% of the time — you think in parallel."
+        ))
+
+    # Formal register
+    if polite > total * 0.2:
+        rules.append((
+            "Match my communication register. I'm direct but professional. Skip informal phrases.",
+            f"You use polite language in {polite} sessions — you communicate formally."
+        ))
+
+    # Short prompts: need more inference
+    if avg_len < 80:
+        rules.append((
+            "My prompts are often short. Use context from recent conversation history to fill in what I haven't explicitly stated.",
+            f"Avg prompt is {avg_len} chars — you trust Claude to infer context."
+        ))
+
+    # High untitled — suggest titling behavior
+    if untitled > total * 0.6:
+        pct = round(100 * untitled / total)
+        rules.append((
+            "If we've done something worth remembering, suggest a session title at the end.",
+            f"{pct}% of your sessions are untitled."
+        ))
+
+    return rules
+
+
+def print_tune_up(stats: dict, days: int, no_color: bool = False, write: bool = False, target_path: str | None = None):
+    if no_color:
+        color_disabled()
+
+    rules = generate_claude_md_block(stats)
+    W = 46
+
+    print()
+    print(f"  {BOLD}{GREEN}{'━' * W}{RESET}")
+    print(f"  {BOLD}{GREEN}  CLAUDE.md TUNE-UP{RESET}")
+    print(f"  {DIM}  based on {days} days of your actual sessions{RESET}")
+    print(f"  {BOLD}{GREEN}{'━' * W}{RESET}")
+    print()
+
+    # Find existing CLAUDE.md
+    cwd_claude = Path.cwd() / "CLAUDE.md"
+    home_claude = Path.home() / "CLAUDE.md"
+    found_path = None
+    if cwd_claude.exists():
+        found_path = cwd_claude
+    elif home_claude.exists():
+        found_path = home_claude
+
+    if found_path:
+        print(f"  {DIM}Found: {found_path}{RESET}")
+    else:
+        print(f"  {DIM}No CLAUDE.md found in current directory or home.{RESET}")
+    print()
+
+    if not rules:
+        print(f"  {DIM}No strong patterns detected yet. Try running after 7+ active days.{RESET}")
+        print()
+        return
+
+    print(f"  {BOLD}{len(rules)} suggestions based on your patterns:{RESET}")
+    print()
+
+    # Show proposed block
+    block_lines = ["## How I work (from session patterns)\n"]
+    for rule, reason in rules:
+        block_lines.append(f"- {rule}")
+
+    for i, (rule, reason) in enumerate(rules):
+        print(f"  {BOLD}{GREEN}{i+1}.{RESET} {DIM}{reason}{RESET}")
+        for line in textwrap.wrap(rule, W - 4):
+            print(f"     {line}")
+        print()
+
+    print(f"  {DIM}{'─' * W}{RESET}")
+    print()
+    print(f"  {BOLD}Proposed CLAUDE.md block:{RESET}")
+    print()
+    print(f"  {DIM}┌{'─' * (W - 2)}┐{RESET}")
+    for line in block_lines:
+        wrapped = textwrap.wrap(line, W - 6) if line.strip() else [""]
+        for wl in wrapped:
+            pad = W - 4 - len(wl)
+            print(f"  {DIM}│{RESET} {wl}{' ' * pad}{DIM}│{RESET}")
+    print(f"  {DIM}└{'─' * (W - 2)}┘{RESET}")
+    print()
+
+    if write:
+        dest = Path(target_path) if target_path else (found_path or cwd_claude)
+        existing = dest.read_text() if dest.exists() else ""
+        marker = "\n## How I work (from session patterns)\n"
+        if marker.strip() in existing:
+            print(f"  {YELLOW}CLAUDE.md already has a session-patterns block. Skipping write.{RESET}")
+        else:
+            with open(dest, "a") as f:
+                f.write("\n" + "\n".join(block_lines) + "\n")
+            print(f"  {BOLD}{GREEN}Written to {dest}{RESET}")
+    else:
+        print(f"  {DIM}To write this to CLAUDE.md:{RESET}")
+        print(f"  {DIM}  python3 wrapped.py --tune-up --write{RESET}")
+
+    print()
+    print(f"  {BOLD}{GREEN}{'━' * W}{RESET}")
+    print()
+    print(f"  {DIM}Try it: github.com/turleydesigns/claude-wrapped{RESET}")
+    print(f"  {DIM}python3 wrapped.py --tune-up{RESET}")
+    print()
+
+
 def build_roast(stats: dict, days: int) -> list[str]:
     lines = []
     total   = stats["total_sessions"]
@@ -875,6 +1056,8 @@ def main():
     parser.add_argument("--archetype", action="store_true",  help="your coder archetype card")
     parser.add_argument("--roast",     action="store_true",  help="personalized roast from your session data")
     parser.add_argument("--dna",       action="store_true",  help="your prompt style DNA")
+    parser.add_argument("--tune-up",   action="store_true",  help="generate CLAUDE.md suggestions from your patterns")
+    parser.add_argument("--write",     action="store_true",  help="write tune-up suggestions to CLAUDE.md (use with --tune-up)")
     args = parser.parse_args()
 
     sessions = load_sessions(args.days)
@@ -892,6 +1075,8 @@ def main():
         print_roast(stats, args.days, no_color=args.no_color)
     elif args.dna:
         print_dna(stats, args.days, no_color=args.no_color)
+    elif getattr(args, "tune_up", False):
+        print_tune_up(stats, args.days, no_color=args.no_color, write=args.write)
     else:
         print_wrapped(stats, args.days, no_color=args.no_color)
 

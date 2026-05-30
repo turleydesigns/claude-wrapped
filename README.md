@@ -61,6 +61,8 @@ python3 wrapped.py              # Spotify Wrapped — stats + archetype slide
 python3 wrapped.py --archetype  # full personality card — famous for, strength, watch out
 python3 wrapped.py --roast      # personalized roast from your actual session data
 python3 wrapped.py --dna        # your prompt style DNA — formality, verbosity, style, one-liner
+python3 wrapped.py --tune-up    # generate CLAUDE.md suggestions from your patterns
+python3 wrapped.py --tune-up --write  # write those suggestions directly to CLAUDE.md
 python3 wrapped.py --days 7     # just this week
 python3 wrapped.py --days 365   # full year
 python3 wrapped.py --no-color   # plain text for copying
