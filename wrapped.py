@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""
+Claude Code Wrapped — Spotify Wrapped but for your Claude sessions.
+Reads ~/.claude/projects/**/*.jsonl locally. Nothing leaves your machine.
+"""
+
+import json
+import sys
+import os
+import re
+import argparse
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from collections import Counter, defaultdict
+import textwrap
+
+CLAUDE_DIR = Path.home() / ".claude" / "projects"
+
+# ANSI colors
+BOLD    = "\033[1m"
+DIM     = "\033[2m"
+RESET   = "\033[0m"
+GREEN   = "\033[92m"
+CYAN    = "\033[96m"
+YELLOW  = "\033[93m"
+MAGENTA = "\033[95m"
+RED     = "\033[91m"
+BLUE    = "\033[94m"
+WHITE   = "\033[97m"
+BG_DARK = "\033[48;5;235m"
+
+
+def color_disabled():
+    global BOLD, DIM, RESET, GREEN, CYAN, YELLOW, MAGENTA, RED, BLUE, WHITE, BG_DARK
+    BOLD = DIM = RESET = GREEN = CYAN = YELLOW = MAGENTA = RED = BLUE = WHITE = BG_DARK = ""
+
+
+def load_sessions(days: int) -> list[dict]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    sessions = []
+    if not CLAUDE_DIR.exists():
+        return sessions
+    for path in CLAUDE_DIR.rglob("*.jsonl"):
+        if "subagents" in str(path):
+            continue
+        mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        if mtime < cutoff:
+            continue
+        s = parse_session(path, cutoff)
+        if s:
+            sessions.append(s)
+    return sessions
+
+
+def parse_session(path: Path, cutoff: datetime) -> dict | None:
+    lines = []
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except Exception:
+        return None
+
+    tool_calls = Counter()
+    user_prompts = []
+    timestamps = []
+    input_tokens = 0
+    output_tokens = 0
+    message_count = 0
+    title = None
+
+    for raw in lines:
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            continue
+
+        if msg.get("type") == "custom-title":
+            title = msg.get("title", "")
+            continue
+
+        if msg.get("type") not in ("user", "assistant"):
+            continue
+
+        ts_str = msg.get("timestamp", "")
+        if ts_str:
+            try:
+                ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                if ts < cutoff:
+                    continue
+                timestamps.append(ts)
+            except Exception:
+                pass
+
+        content = msg.get("message", {}).get("content", [])
+        role = msg.get("type")
+        message_count += 1
+
+        if role == "assistant":
+            usage = msg.get("message", {}).get("usage", {})
+            input_tokens  += usage.get("input_tokens", 0)
+            output_tokens += usage.get("output_tokens", 0)
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "tool_use":
+                        tool_calls[block["name"]] += 1
+
+        if role == "user":
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        text = block.get("text", "").strip()
+                        if text:
+                            user_prompts.append(text)
+
+    if not timestamps:
+        return None
+
+    duration_mins = 0
+    if len(timestamps) >= 2:
+        delta = max(timestamps) - min(timestamps)
+        duration_mins = int(delta.total_seconds() / 60)
+        # cap at 8h — anything longer is a multi-day file, not a real session duration
+        duration_mins = min(duration_mins, 480)
+
+    project = path.parts
+    proj_name = "unknown"
+    for i, part in enumerate(project):
+        if part == "projects" and i + 1 < len(project):
+            raw_proj = project[i + 1]
+            # format: -home-coder-project-name → project-name
+            home_prefix = f"-home-{Path.home().name}-"
+            if raw_proj.startswith(home_prefix):
+                raw_proj = raw_proj[len(home_prefix):]
+            elif raw_proj.startswith("-home-"):
+                raw_proj = raw_proj.lstrip("-")
+            proj_name = raw_proj or "(home)"
+            break
+
+    return {
+        "path": str(path),
+        "project": proj_name,
+        "title": title or "",
+        "tool_calls": tool_calls,
+        "user_prompts": user_prompts,
+        "timestamps": timestamps,
+        "duration_mins": duration_mins,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "message_count": message_count,
+    }
+
+
+def aggregate(sessions: list[dict]) -> dict:
+    if not sessions:
+        return {}
+
+    total_tools = Counter()
+    all_prompts = []
+    all_timestamps = []
+    projects = Counter()
+    longest = None
+    longest_mins = 0
+
+    for s in sessions:
+        total_tools.update(s["tool_calls"])
+        all_prompts.extend(s["user_prompts"])
+        all_timestamps.extend(s["timestamps"])
+        projects[s["project"]] += 1
+        if s["duration_mins"] > longest_mins:
+            longest_mins = s["duration_mins"]
+            longest = s
+
+    total_tool_calls = sum(total_tools.values())
+    tool_pct = {t: round(100 * c / total_tool_calls) for t, c in total_tools.items()} if total_tool_calls else {}
+
+    hours = Counter(ts.hour for ts in all_timestamps)
+    peak_hour = hours.most_common(1)[0][0] if hours else 12
+    night_count = sum(hours[h] for h in range(22, 24)) + sum(hours[h] for h in range(0, 5))
+    night_pct = round(100 * night_count / len(all_timestamps)) if all_timestamps else 0
+
+    total_output = sum(s["output_tokens"] for s in sessions)
+    total_input  = sum(s["input_tokens"] for s in sessions)
+
+    prompt_words = Counter()
+    for p in all_prompts:
+        for word in re.findall(r'\b[a-z]{4,}\b', p.lower()):
+            if word not in {"this", "that", "with", "from", "have", "will", "just", "your",
+                            "what", "when", "then", "also", "some", "into", "make", "more",
+                            "here", "they", "them", "been", "were", "need", "want", "code",
+                            "file", "like", "very", "only", "about", "would", "should",
+                            "could", "there", "their", "these", "those", "such", "both"}:
+                prompt_words[word] += 1
+
+    top_word = prompt_words.most_common(1)[0] if prompt_words else ("", 0)
+
+    polite = sum(1 for p in all_prompts if re.search(r'\b(please|thank|thanks|sorry)\b', p.lower()))
+    just_count = sum(p.lower().count("just") for p in all_prompts)
+    avg_len = int(sum(len(p) for p in all_prompts) / len(all_prompts)) if all_prompts else 0
+
+    untitled = sum(1 for s in sessions if not s["title"])
+
+    return {
+        "total_sessions": len(sessions),
+        "total_tool_calls": total_tool_calls,
+        "total_output_tokens": total_output,
+        "total_input_tokens": total_input,
+        "tool_pct": tool_pct,
+        "top_tools": total_tools.most_common(5),
+        "top_project": projects.most_common(1)[0] if projects else ("none", 0),
+        "project_count": len(projects),
+        "peak_hour": peak_hour,
+        "night_pct": night_pct,
+        "longest": longest,
+        "longest_mins": longest_mins,
+        "avg_prompt_len": avg_len,
+        "polite_count": polite,
+        "just_count": just_count,
+        "untitled_count": untitled,
+        "top_word": top_word,
+        "total_sessions_list": sessions,
+    }
+
+
+def fmt_hour(h: int) -> str:
+    if h == 0:   return "midnight"
+    if h < 12:   return f"{h}am"
+    if h == 12:  return "noon"
+    return f"{h - 12}pm"
+
+
+def fmt_tokens(n: int) -> str:
+    if n >= 1_000_000: return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:     return f"{n // 1_000}K"
+    return str(n)
+
+
+def fmt_duration(mins: int) -> str:
+    if mins < 60: return f"{mins}m"
+    h = mins // 60
+    m = mins % 60
+    return f"{h}h {m}m" if m else f"{h}h"
+
+
+def get_archetype(stats: dict) -> tuple[str, str, str]:
+    tp = stats["tool_pct"]
+    bash_pct    = tp.get("Bash", 0)
+    read_pct    = tp.get("Read", 0) + tp.get("Glob", 0) + tp.get("Grep", 0)
+    edit_pct    = tp.get("Edit", 0) + tp.get("Write", 0)
+    agent_pct   = tp.get("Agent", 0)
+    night_pct   = stats["night_pct"]
+    avg_len     = stats["avg_prompt_len"]
+
+    if agent_pct > 10:
+        return (
+            "THE ORCHESTRATOR",
+            MAGENTA,
+            "Why do one thing when you can spawn five agents to do it in parallel?\nYou delegate like a CEO who just discovered hiring."
+        )
+    if bash_pct > 55:
+        return (
+            "THE BASH HAMMER",
+            RED,
+            f"You don't read docs. You run things and see what breaks.\nBash is {bash_pct}% of your tool calls. The terminal is your native tongue."
+        )
+    if read_pct > 50:
+        return (
+            "THE DETECTIVE",
+            CYAN,
+            f"You investigate before you act. Grep, Read, Glob — {read_pct}% of your calls.\nThe codebase has no secrets from you. You find things first."
+        )
+    if edit_pct > 40:
+        return (
+            "THE FILE SURGEON",
+            GREEN,
+            f"Precise, deliberate, minimal blast radius.\nEdit + Write is {edit_pct}% of your work. You fix what needs fixing and leave the rest alone."
+        )
+    if night_pct > 35:
+        return (
+            "THE NIGHT OWL",
+            BLUE,
+            f"{night_pct}% of your sessions start after 10pm.\nYour best code ships after midnight. Sleep is optional."
+        )
+    if avg_len > 600:
+        return (
+            "THE ESSAYIST",
+            YELLOW,
+            f"Your average prompt is {avg_len} characters. You explain context, background, edge cases.\nClaude has never had to guess what you meant."
+        )
+    if avg_len < 80:
+        return (
+            "THE COMMANDER",
+            RED,
+            f"Average prompt: {avg_len} characters. You don't over-explain.\n\"Fix it\" does more work than you'd think."
+        )
+    return (
+        "THE GENERALIST",
+        WHITE,
+        "No single tool dominates your sessions. You adapt to the problem.\nThat's rarer than it sounds."
+    )
+
+
+def get_secondary_trait(stats: dict) -> tuple[str, str] | None:
+    just = stats["just_count"]
+    polite = stats["polite_count"]
+    untitled = stats["untitled_count"]
+    total = stats["total_sessions"]
+
+    if just > 30:
+        return ("The Just-er", f"You said \"just\" {just} times. Just do it. Just fix it. Just make it work.")
+    if polite > 20:
+        return ("The Polite Prompter", f"You said please or thank you {polite} times. Claude appreciates it.")
+    if untitled > total * 0.5:
+        pct = round(100 * untitled / total)
+        return ("The Untitled", f"{pct}% of your sessions have no title. Living dangerously.")
+    if stats["night_pct"] > 25 and stats.get("tool_pct", {}).get("Bash", 0) > 40:
+        return ("The 2am Deployer", "You know what you're doing. You just don't know when to stop.")
+    return None
+
+
+def print_slide(emoji: str, headline: str, body: str, color: str = WHITE):
+    w = 46
+    print()
+    print(f"  {BOLD}{color}{emoji}  {headline}{RESET}")
+    print()
+    for line in textwrap.wrap(body, w):
+        print(f"  {line}")
+    print()
+
+
+def print_separator():
+    print(f"  {DIM}{'─' * 44}{RESET}")
+
+
+def print_wrapped(stats: dict, days: int, no_color: bool = False):
+    if no_color:
+        color_disabled()
+
+    archetype_name, arch_color, arch_desc = get_archetype(stats)
+    secondary = get_secondary_trait(stats)
+
+    total_s   = stats["total_sessions"]
+    out_tok   = stats["total_output_tokens"]
+    in_tok    = stats["total_input_tokens"]
+    proj      = stats["top_project"][0]
+    proj_sess = stats["top_project"][1]
+    peak_h    = stats["peak_hour"]
+    night_pct = stats["night_pct"]
+    longest   = stats["longest"]
+    top_tool  = stats["top_tools"][0] if stats["top_tools"] else ("Bash", 0)
+    top_word  = stats["top_word"]
+    proj_ct   = stats["project_count"]
+
+    # output tokens / 5 ≈ words; avg book ~90k words
+    books = round(out_tok / 5 / 90_000, 1)
+    # rough estimate: avg session with >5 messages ≈ 12 min active
+    hours_est = round(total_s * 12 / 60)
+
+    # Header
+    print()
+    print(f"  {BOLD}{CYAN}{'━' * 44}{RESET}")
+    print(f"  {BOLD}{CYAN}  YOUR CLAUDE CODE WRAPPED{RESET}")
+    period = f"last {days} days"
+    print(f"  {DIM}  {period}{RESET}")
+    print(f"  {BOLD}{CYAN}{'━' * 44}{RESET}")
+
+    # Slide 1 — Big number
+    sessions_label = "sessions" if total_s != 1 else "session"
+    print_slide("🔥", "YOUR BIGGEST NUMBER", f"{BOLD}{total_s:,}{RESET} {sessions_label} with Claude in the last {days} days.", YELLOW)
+
+    print_separator()
+
+    # Slide 2 — Top project
+    print_slide("📍", "WHERE YOU LIVED", f"Your most active project was {BOLD}{proj}{RESET} — {proj_sess} sessions across {proj_ct} total projects.", GREEN)
+
+    print_separator()
+
+    # Slide 3 — Top tool
+    tool_pct = stats["tool_pct"].get(top_tool[0], 0)
+    print_slide("⚡", "YOUR WEAPON OF CHOICE", f"{BOLD}{top_tool[0]}{RESET} — you reached for it {tool_pct}% of the time. {top_tool[1]:,} calls total.", YELLOW)
+
+    print_separator()
+
+    # Slide 4 — Tokens
+    print_slide("🧠", "TOKENS BURNED", f"Claude generated {BOLD}{fmt_tokens(out_tok)}{RESET} output tokens for you.", CYAN)
+    if books > 0.5:
+        print(f"  {DIM}That's {books}x the word count of Lord of the Rings.{RESET}")
+
+    print_separator()
+
+    # Slide 5 — Timing
+    if night_pct > 20:
+        print_slide("🌙", f"YOU'RE A NIGHT OWL", f"{night_pct}% of your sessions started after 10pm. Your peak hour was {fmt_hour(peak_h)}.", BLUE)
+    else:
+        print_slide("⏰", f"PEAK HOUR: {fmt_hour(peak_h).upper()}", f"That's when you hit your stride. Night sessions: {night_pct}% of the total.", BLUE)
+
+    print_separator()
+
+    # Slide 6 — Longest session
+    if longest:
+        date_str = ""
+        if longest["timestamps"]:
+            date_str = f" on {min(longest['timestamps']).strftime('%b %d')}"
+        proj_str = f" in {longest['project']}" if longest["project"] else ""
+        print_slide("⏱", "LONGEST GRIND", f"{BOLD}{fmt_duration(stats['longest_mins'])}{RESET}{date_str}{proj_str}.", MAGENTA)
+
+    print_separator()
+
+    # Slide 7 — Archetype
+    print_slide("🧬", "YOUR ARCHETYPE", f"{BOLD}{arch_color}{archetype_name}{RESET}", arch_color)
+    for line in textwrap.wrap(arch_desc.replace(BOLD, "").replace(RESET, ""), 44):
+        print(f"  {line}")
+    print()
+
+    # Secondary trait
+    if secondary:
+        print_separator()
+        trait_name, trait_desc = secondary
+        print_slide("✦", f"SECONDARY TRAIT: {trait_name.upper()}", trait_desc, DIM)
+
+    # Slide 8 — Top word
+    if top_word[0]:
+        print_separator()
+        print_slide("💬", "YOUR MOST USED WORD", f"You said \"{BOLD}{top_word[0]}{RESET}\" {top_word[1]} times in your prompts.", DIM)
+
+    # Footer
+    print(f"  {BOLD}{CYAN}{'━' * 44}{RESET}")
+    print()
+    print(f"  {DIM}Try it: github.com/turleydesigns/claude-wrapped{RESET}")
+    print(f"  {DIM}What does yours say?{RESET}")
+    print()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Claude Code Wrapped — Spotify Wrapped for your Claude sessions.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--days", type=int, default=30, help="days to look back (default: 30)")
+    parser.add_argument("--no-color", action="store_true", help="disable ANSI colors")
+    args = parser.parse_args()
+
+    sessions = load_sessions(args.days)
+
+    if not sessions:
+        print(f"No Claude Code sessions found in the last {args.days} days.")
+        print(f"Looking in: {CLAUDE_DIR}")
+        sys.exit(0)
+
+    stats = aggregate(sessions)
+    print_wrapped(stats, args.days, no_color=args.no_color)
+
+
+if __name__ == "__main__":
+    main()
