@@ -240,62 +240,158 @@ def fmt_duration(mins: int) -> str:
     return f"{h}h {m}m" if m else f"{h}h"
 
 
+ARCHETYPES = {
+    "THE ORCHESTRATOR": {
+        "color": MAGENTA,
+        "short": "Why do one thing when you can spawn five agents in parallel? You delegate like a CEO who just discovered hiring.",
+        "full": "You've internalized the most important insight in AI-native development: Claude is a fleet, not a tool. While others prompt one thing at a time, you parallelize. Your sessions look like org charts.",
+        "famous_for": "Spawning subagents to research while you're already writing the implementation",
+        "strength": "You get compound leverage out of Claude that most users never access.",
+        "watch_out": "Orchestration overhead can exceed the task cost. Sometimes one good prompt beats five parallel ones.",
+    },
+    "THE BASH HAMMER": {
+        "color": RED,
+        "short": "You don't read docs. You run things and see what breaks. The terminal is your native tongue.",
+        "full": "Your debugging strategy is empirical: run it, watch it fail, learn from the output. Documentation is for people who have time. You'd rather have stderr than a man page. The feedback loop between you and a running process is tighter than most engineers get in a full week.",
+        "famous_for": "Running a command to see if it works before asking why it might not",
+        "strength": "Speed. Nothing you ship has been theorized to death.",
+        "watch_out": "\"It worked on my machine\" is a philosophy, not a workaround.",
+    },
+    "THE DETECTIVE": {
+        "color": CYAN,
+        "short": "You investigate before you act. The codebase has no secrets from you. You find things first.",
+        "full": "You Grep before you guess. You Read before you rewrite. Your sessions start with an investigation phase that most developers skip entirely, which is why you break fewer things. The codebase isn't a mystery to you — it's a crime scene you've already mapped.",
+        "famous_for": "Knowing exactly where the bug is before touching a single file",
+        "strength": "Your changes are targeted. Your blast radius is minimal.",
+        "watch_out": "Sometimes you read so much the fix is obvious in your head but still not in the code.",
+    },
+    "THE FILE SURGEON": {
+        "color": GREEN,
+        "short": "Precise, deliberate, minimal blast radius. You fix what needs fixing and leave the rest alone.",
+        "full": "Your PRs are small and your diffs are clean. While others rewrite files to fix a function, you cut with precision. Edit + Write dominate your sessions because you're not exploring — you already know what needs to change. You operate like a surgeon: in, fix it, close.",
+        "famous_for": "The smallest diff that completely solves the problem",
+        "strength": "Clean git history. Low regression risk. Reviews that take 5 minutes.",
+        "watch_out": "Sometimes the right fix actually is a full rewrite. Precision can become avoidance.",
+    },
+    "THE NIGHT OWL": {
+        "color": BLUE,
+        "short": "Your best code ships after midnight. Sleep is optional. The dark hours are yours.",
+        "full": "You've found the only time slot with no meetings, no Slack pings, and no one asking for status updates. Late-night coding sessions have a different quality — longer, deeper, fewer interruptions. The commit timestamps tell the story. You're not burning out. You're just on a different schedule.",
+        "famous_for": "Pushing commits at 2am that somehow work in standup",
+        "strength": "Uninterrupted focus blocks that most developers can only dream about.",
+        "watch_out": "The merge conflicts waiting in the morning. And the sleep debt.",
+    },
+    "THE ESSAYIST": {
+        "color": YELLOW,
+        "short": "You explain everything. Context, edge cases, constraints, the history. Claude always knows exactly what you want.",
+        "full": "Your prompts read like engineering specs. You front-load context, enumerate constraints, and explain what you've already tried. The result is that Claude's first output hits close to correct more often than average. You've traded prompt time for iteration time, and it's a good trade.",
+        "famous_for": "3-paragraph prompts that get first-pass outputs most people take 5 attempts to reach",
+        "strength": "High hit rate on first output. Claude is never guessing with you.",
+        "watch_out": "Occasionally the prompt takes longer to write than the task would have taken to do manually.",
+    },
+    "THE COMMANDER": {
+        "color": RED,
+        "short": "Short, direct, no ceremony. \"Fix it.\" \"Add auth.\" \"Make it faster.\" Claude figures out the rest.",
+        "full": "You prompt like someone who's been doing this long enough to trust the model. You don't over-explain because you've learned that Claude fills in context reasonably well — and when it doesn't, one correction is faster than a paragraph of upfront specification. Your sessions move fast.",
+        "famous_for": "Two-word prompts that somehow produce exactly the right thing",
+        "strength": "Tight iteration loops. High sessions-per-hour. No wasted setup.",
+        "watch_out": "The context that lives only in your head sometimes doesn't make it into the output.",
+    },
+    "THE GENERALIST": {
+        "color": WHITE,
+        "short": "No single tool dominates. You read the problem and pick the right approach. That's rarer than it sounds.",
+        "full": "Your tool usage is balanced because your problems are varied. You're not locked into a pattern — you Grep when you need to investigate, Edit when you know what to change, run Bash when you need feedback. The diversity in your sessions reflects the diversity of what you actually build.",
+        "famous_for": "Knowing which tool to reach for before you open the file",
+        "strength": "You don't have a hammer, so nothing looks like a nail.",
+        "watch_out": "Balance can read as indecisiveness. Sometimes a bias toward one approach is a feature.",
+    },
+}
+
+
 def get_archetype(stats: dict) -> tuple[str, str, str]:
+    profile = get_archetype_profile(stats)
+    return (profile["name"], profile["color"], profile["short"])
+
+
+def get_archetype_profile(stats: dict) -> dict:
     tp = stats["tool_pct"]
-    bash_pct    = tp.get("Bash", 0)
-    read_pct    = tp.get("Read", 0) + tp.get("Glob", 0) + tp.get("Grep", 0)
-    edit_pct    = tp.get("Edit", 0) + tp.get("Write", 0)
-    agent_pct   = tp.get("Agent", 0)
-    night_pct   = stats["night_pct"]
-    avg_len     = stats["avg_prompt_len"]
+    bash_pct   = tp.get("Bash", 0)
+    read_pct   = tp.get("Read", 0) + tp.get("Glob", 0) + tp.get("Grep", 0)
+    edit_pct   = tp.get("Edit", 0) + tp.get("Write", 0)
+    agent_pct  = tp.get("Agent", 0)
+    night_pct  = stats["night_pct"]
+    avg_len    = stats["avg_prompt_len"]
 
     if agent_pct > 10:
-        return (
-            "THE ORCHESTRATOR",
-            MAGENTA,
-            "Why do one thing when you can spawn five agents to do it in parallel?\nYou delegate like a CEO who just discovered hiring."
-        )
-    if bash_pct > 55:
-        return (
-            "THE BASH HAMMER",
-            RED,
-            f"You don't read docs. You run things and see what breaks.\nBash is {bash_pct}% of your tool calls. The terminal is your native tongue."
-        )
-    if read_pct > 50:
-        return (
-            "THE DETECTIVE",
-            CYAN,
-            f"You investigate before you act. Grep, Read, Glob — {read_pct}% of your calls.\nThe codebase has no secrets from you. You find things first."
-        )
-    if edit_pct > 40:
-        return (
-            "THE FILE SURGEON",
-            GREEN,
-            f"Precise, deliberate, minimal blast radius.\nEdit + Write is {edit_pct}% of your work. You fix what needs fixing and leave the rest alone."
-        )
-    if night_pct > 35:
-        return (
-            "THE NIGHT OWL",
-            BLUE,
-            f"{night_pct}% of your sessions start after 10pm.\nYour best code ships after midnight. Sleep is optional."
-        )
-    if avg_len > 600:
-        return (
-            "THE ESSAYIST",
-            YELLOW,
-            f"Your average prompt is {avg_len} characters. You explain context, background, edge cases.\nClaude has never had to guess what you meant."
-        )
-    if avg_len < 80:
-        return (
-            "THE COMMANDER",
-            RED,
-            f"Average prompt: {avg_len} characters. You don't over-explain.\n\"Fix it\" does more work than you'd think."
-        )
-    return (
-        "THE GENERALIST",
-        WHITE,
-        "No single tool dominates your sessions. You adapt to the problem.\nThat's rarer than it sounds."
-    )
+        name = "THE ORCHESTRATOR"
+    elif bash_pct > 55:
+        name = "THE BASH HAMMER"
+    elif read_pct > 50:
+        name = "THE DETECTIVE"
+    elif edit_pct > 40:
+        name = "THE FILE SURGEON"
+    elif night_pct > 35:
+        name = "THE NIGHT OWL"
+    elif avg_len > 600:
+        name = "THE ESSAYIST"
+    elif avg_len < 80:
+        name = "THE COMMANDER"
+    else:
+        name = "THE GENERALIST"
+
+    profile = dict(ARCHETYPES[name])
+    profile["name"] = name
+
+    # Build 3 supporting stats specific to this archetype
+    supporting = []
+    if name == "THE BASH HAMMER":
+        supporting = [
+            f"Bash: {bash_pct}% of all tool calls",
+            f"Sessions: {stats['total_sessions']:,} total",
+            f"Peak hour: {fmt_hour(stats['peak_hour'])}",
+        ]
+    elif name == "THE DETECTIVE":
+        supporting = [
+            f"Grep + Read + Glob: {read_pct}% of tool calls",
+            f"Projects explored: {stats['project_count']}",
+            f"Avg prompt length: {avg_len} chars",
+        ]
+    elif name == "THE FILE SURGEON":
+        supporting = [
+            f"Edit + Write: {edit_pct}% of tool calls",
+            f"Sessions: {stats['total_sessions']:,} total",
+            f"Tokens generated: {fmt_tokens(stats['total_output_tokens'])}",
+        ]
+    elif name == "THE ORCHESTRATOR":
+        supporting = [
+            f"Agent calls: {agent_pct}% of tool calls",
+            f"Total tool calls: {stats['total_tool_calls']:,}",
+            f"Projects active: {stats['project_count']}",
+        ]
+    elif name == "THE NIGHT OWL":
+        supporting = [
+            f"After-10pm sessions: {night_pct}%",
+            f"Peak hour: {fmt_hour(stats['peak_hour'])}",
+            f"Total sessions: {stats['total_sessions']:,}",
+        ]
+    elif name == "THE ESSAYIST":
+        supporting = [
+            f"Avg prompt: {avg_len} characters",
+            f"Sessions: {stats['total_sessions']:,}",
+            f"Top tool: {stats['top_tools'][0][0] if stats['top_tools'] else 'Bash'}",
+        ]
+    elif name == "THE COMMANDER":
+        supporting = [
+            f"Avg prompt: {avg_len} characters",
+            f"Sessions: {stats['total_sessions']:,}",
+            f"Peak hour: {fmt_hour(stats['peak_hour'])}",
+        ]
+    else:
+        t5 = stats["top_tools"][:3]
+        supporting = [f"{t}: {c} calls" for t, c in t5]
+
+    profile["supporting"] = supporting
+    return profile
 
 
 def get_secondary_trait(stats: dict) -> tuple[str, str] | None:
@@ -314,6 +410,79 @@ def get_secondary_trait(stats: dict) -> tuple[str, str] | None:
     if stats["night_pct"] > 25 and stats.get("tool_pct", {}).get("Bash", 0) > 40:
         return ("The 2am Deployer", "You know what you're doing. You just don't know when to stop.")
     return None
+
+
+def print_archetype(stats: dict, days: int, no_color: bool = False):
+    if no_color:
+        color_disabled()
+
+    profile = get_archetype_profile(stats)
+    secondary = get_secondary_trait(stats)
+    W = 46
+
+    name  = profile["name"]
+    color = profile["color"]
+
+    print()
+    print(f"  {BOLD}{color}{'▓' * W}{RESET}")
+    print(f"  {BOLD}{color}{'▓':1}{'':^{W-2}}{'▓':1}{RESET}")
+    label = "YOUR CLAUDE CODE ARCHETYPE"
+    pad = (W - 2 - len(label)) // 2
+    print(f"  {BOLD}{color}▓{' ' * pad}{label}{' ' * (W - 2 - pad - len(label))}▓{RESET}")
+    print(f"  {BOLD}{color}{'▓':1}{'':^{W-2}}{'▓':1}{RESET}")
+    print(f"  {BOLD}{color}{'▓' * W}{RESET}")
+    print()
+
+    # Archetype name — big
+    name_pad = (W - len(name)) // 2
+    print(f"  {' ' * name_pad}{BOLD}{color}{name}{RESET}")
+    print()
+
+    # Full description
+    for line in textwrap.wrap(profile["full"], W):
+        print(f"  {line}")
+    print()
+
+    # 3 supporting stats
+    print(f"  {DIM}{'─' * W}{RESET}")
+    print()
+    for stat in profile["supporting"]:
+        print(f"  {BOLD}·{RESET} {stat}")
+    print()
+
+    # Famous for / strength / watch out
+    print(f"  {DIM}{'─' * W}{RESET}")
+    print()
+    print(f"  {BOLD}{color}Famous for:{RESET}")
+    for line in textwrap.wrap(profile["famous_for"], W - 4):
+        print(f"    {line}")
+    print()
+    print(f"  {BOLD}{GREEN}Strength:{RESET}")
+    for line in textwrap.wrap(profile["strength"], W - 4):
+        print(f"    {line}")
+    print()
+    print(f"  {BOLD}{YELLOW}Watch out:{RESET}")
+    for line in textwrap.wrap(profile["watch_out"], W - 4):
+        print(f"    {line}")
+    print()
+
+    # Secondary trait
+    if secondary:
+        print(f"  {DIM}{'─' * W}{RESET}")
+        print()
+        trait_name, trait_desc = secondary
+        print(f"  {BOLD}✦ Secondary: {trait_name}{RESET}")
+        for line in textwrap.wrap(trait_desc, W - 2):
+            print(f"  {line}")
+        print()
+
+    # Footer
+    print(f"  {DIM}{'─' * W}{RESET}")
+    print()
+    print(f"  {DIM}Try it: github.com/turleydesigns/claude-wrapped{RESET}")
+    print(f"  {DIM}python3 wrapped.py --archetype{RESET}")
+    print(f"  {DIM}What's yours?{RESET}")
+    print()
 
 
 def print_slide(emoji: str, headline: str, body: str, color: str = WHITE):
@@ -434,8 +603,9 @@ def main():
         description="Claude Code Wrapped — Spotify Wrapped for your Claude sessions.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--days", type=int, default=30, help="days to look back (default: 30)")
-    parser.add_argument("--no-color", action="store_true", help="disable ANSI colors")
+    parser.add_argument("--days",      type=int, default=30, help="days to look back (default: 30)")
+    parser.add_argument("--no-color",  action="store_true",  help="disable ANSI colors")
+    parser.add_argument("--archetype", action="store_true",  help="show your coder archetype card")
     args = parser.parse_args()
 
     sessions = load_sessions(args.days)
@@ -446,7 +616,11 @@ def main():
         sys.exit(0)
 
     stats = aggregate(sessions)
-    print_wrapped(stats, args.days, no_color=args.no_color)
+
+    if args.archetype:
+        print_archetype(stats, args.days, no_color=args.no_color)
+    else:
+        print_wrapped(stats, args.days, no_color=args.no_color)
 
 
 if __name__ == "__main__":
