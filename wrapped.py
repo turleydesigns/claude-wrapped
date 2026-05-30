@@ -14,7 +14,20 @@ from datetime import datetime, timedelta, timezone
 from collections import Counter, defaultdict
 import textwrap
 
-CLAUDE_DIR = Path.home() / ".claude" / "projects"
+def _find_claude_dir() -> Path:
+    candidates = [Path.home() / ".claude" / "projects"]
+    # also check /home/* when running as root (sudo / devbox setups)
+    if Path.home() == Path("/root"):
+        for p in Path("/home").iterdir():
+            alt = p / ".claude" / "projects"
+            if alt not in candidates:
+                candidates.append(alt)
+    for c in candidates:
+        if c.exists() and any(c.rglob("*.jsonl")):
+            return c
+    return candidates[0]
+
+CLAUDE_DIR = _find_claude_dir()
 
 # ANSI colors
 BOLD    = "\033[1m"
