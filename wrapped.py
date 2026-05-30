@@ -638,6 +638,76 @@ def generate_claude_md_block(stats: dict) -> list[tuple[str, str]]:
     return rules
 
 
+def get_spirit_model(stats: dict) -> tuple[str, str, str, list[str]]:
+    tp = stats["tool_pct"]
+    bash_pct = tp.get("Bash", 0)
+    read_pct = tp.get("Read", 0) + tp.get("Glob", 0) + tp.get("Grep", 0)
+    avg_len  = stats["avg_prompt_len"]
+
+    is_opus = avg_len > 500 or read_pct > 40
+    is_haiku = avg_len < 120 or (bash_pct > 60 and stats["untitled_count"] > stats["total_sessions"] * 0.5)
+
+    if is_opus and not is_haiku:
+        name = "Claude Opus"
+        color = MAGENTA
+        tagline = "Methodical, first-principles, thorough."
+        quip    = "You could write a thesis before writing the code."
+        data    = [
+            f"Avg prompt: {avg_len} chars",
+            f"Read/Grep/Glob: {read_pct}% of tool calls",
+        ]
+    elif is_haiku and not is_opus:
+        name = "Claude Haiku"
+        color = CYAN
+        tagline = "Fast, minimal, no ceremony."
+        quip    = "You prompt like you're billed by the token."
+        data    = [
+            f"Avg prompt: {avg_len} chars",
+            f"Bash: {bash_pct}% of tool calls",
+        ]
+    else:
+        name = "Claude Sonnet"
+        color = GREEN
+        tagline = "Balanced, pragmatic, gets it done."
+        quip    = "You've found the balance and you know it."
+        data    = [
+            f"Avg prompt: {avg_len} chars",
+            f"Top tool: {stats['top_tools'][0][0] if stats['top_tools'] else 'Bash'}",
+        ]
+
+    return (name, color, f"{tagline}\n{quip}", data)
+
+
+def print_spirit(stats: dict, days: int, no_color: bool = False):
+    if no_color:
+        color_disabled()
+
+    name, color, description, data = get_spirit_model(stats)
+    lines = description.split("\n")
+    tagline = lines[0]
+    quip    = lines[1] if len(lines) > 1 else ""
+    W = 46
+
+    print()
+    print(f"  {BOLD}{'━' * W}{RESET}")
+    print(f"  {BOLD}  YOUR SPIRIT MODEL{RESET}")
+    print(f"  {BOLD}{'━' * W}{RESET}")
+    print()
+    name_pad = (W - len(name)) // 2
+    print(f"  {' ' * name_pad}{BOLD}{color}{name}{RESET}")
+    print()
+    print(f"  {tagline}")
+    print(f"  {DIM}{quip}{RESET}")
+    print()
+    for item in data:
+        print(f"  {BOLD}·{RESET} {item}")
+    print()
+    print(f"  {BOLD}{'━' * W}{RESET}")
+    print(f"  {DIM}python3 wrapped.py --spirit{RESET}")
+    print(f"  {DIM}What's your spirit model?{RESET}")
+    print()
+
+
 def print_tune_up(stats: dict, days: int, no_color: bool = False, write: bool = False, target_path: str | None = None):
     if no_color:
         color_disabled()
@@ -1058,6 +1128,7 @@ def main():
     parser.add_argument("--dna",       action="store_true",  help="your prompt style DNA")
     parser.add_argument("--tune-up",   action="store_true",  help="generate CLAUDE.md suggestions from your patterns")
     parser.add_argument("--write",     action="store_true",  help="write tune-up suggestions to CLAUDE.md (use with --tune-up)")
+    parser.add_argument("--spirit",    action="store_true",  help="your spirit model — which Claude are you based on how you prompt")
     args = parser.parse_args()
 
     sessions = load_sessions(args.days)
@@ -1077,6 +1148,8 @@ def main():
         print_dna(stats, args.days, no_color=args.no_color)
     elif getattr(args, "tune_up", False):
         print_tune_up(stats, args.days, no_color=args.no_color, write=args.write)
+    elif args.spirit:
+        print_spirit(stats, args.days, no_color=args.no_color)
     else:
         print_wrapped(stats, args.days, no_color=args.no_color)
 
